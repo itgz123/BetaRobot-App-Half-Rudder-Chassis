@@ -10,6 +10,7 @@
 #include "app.h"       // gimbal2chassis_data_t / chassis2gimbal_data_t / robot_mode
 #include "robot_def.h" // IMU 安装方向与位置宏
 #include "lib_math.h"
+#include "lib_pid.h" // 云台跟随：角度误差 → 自转角速度
 #include "bsp_sys_status.h"
 #include "bsp_gpio.h"
 #include "hal_gpio.h" // 光电门引脚运行期切成输入（CubeMX 里是 PWM 复用脚）
@@ -17,6 +18,8 @@
 #include "bsp_log.h"
 #include "drv_djimotor_broadcast.h"
 #include "drv_lkmotor_broadcast.h"
+#include "drv_rsmotor.h" // 云台 yaw RS05：本板只读反馈，不发送
+
 #include "drvlib_bmi088_kalman.h"
 #include "drvlib_motor.h"
 #include "lib_chassis.h" // LibChassisInstance_s / 半舵几何
@@ -44,8 +47,10 @@ LOG_INSTANCE_DEF(g_chassis_log, "chassis", 20);
 /*---------------- 云台↔底盘通信 ----------------*/
 /* CAN1 / IDSEQ / PROTO_EXT。底盘 tx_id=0x110 段、rx_id=0x100 段（云台侧对调）；
  * 线上帧 = [0xA5][seq][汉明编码区 E][CRC8][0x5A]，payload 就是下面两个业务结构体。
+ * 云台→底盘 18B（enabled + vx/vy/w/yaw + power_boost；w 是速度前馈，yaw 是目标偏角），
+ * 底盘→云台 12B（vx/vy/w）。
  * CAN1 上还有经典 CAN 的 RS05，故介质必须 CLASSIC，不能开 FD。 */
-COMM_DEF(gimbal_comm, MEDIA_CAN_IDSEQ, EXT, EXT, gimbal2chassis_data_t, 14, chassis2gimbal_data_t, 12, UNPACK_IN_ISR);
+COMM_DEF(gimbal_comm, MEDIA_CAN_IDSEQ, EXT, EXT, gimbal2chassis_data_t, 18, chassis2gimbal_data_t, 12, UNPACK_IN_ISR);
 
 gimbal2chassis_data_t g_gimbal2chassis_data = {0};      // 云台→底盘：速度指令 + 档位
 volatile robot_mode g_gimbal_mode_rx = robot_mode_stop; // 接收回调写的档位原始副本
@@ -136,6 +141,9 @@ DRV_LKMOTOR_BROADCAST_GROUP_DEF(wheel_motor_group);
 DRVLIB_MOTOR_INSTANCE_DEF(rudder_l_ctrl);
 DRVLIB_MOTOR_INSTANCE_DEF(rudder_r_ctrl);
 
+// 云台 yaw：RS05，与云台共用一个 CAN1；本板只注册接收，从不 Send
+DRV_RSMOTOR_INSTANCE_DEF(gimbal_yaw_motor);
+
 // 超级电容：YQ2027，CAN2，命令/新格式反馈都用 0x052
 SUPER_CAP_YQ2027_INSTANCE_DEF(super_cap);
 
@@ -191,6 +199,108 @@ static void GimbalRecvOnFrame(const uint8_t *payload)
     memcpy(&frame, payload, sizeof(frame));
     g_gimbal_mode_rx = frame.enabled;
     g_gimbal2chassis_data = frame;
+}
+
+/**
+ * @brief 云台相对底盘的实测夹角 θ (rad)，逆时针为正
+ *
+ * 直接读共享 CAN1 上 RS05 的反馈，不走云台帧里的角度字段：
+ *   - drv 层给的是协议原值 raw ∈ [-pos_max, +pos_max]；
+ *   - 云台侧 drvlib 配了 feedback_direction = REVERSE，内部关节角 = wrap(-raw)；
+ *   - 两板再各自扣同一个机械偏置 ⇒ θ = wrap(-raw - offset)。
+ * 必须保持与云台侧同源，否则跟随会差一个符号/偏置角。
+ *
+ * timestamp_us == 0 表示还没收到过反馈。此时返回 0（不跟随），
+ * 比返回一个"raw=0 的假角度"安全：raw=0 会算成 -offset，白给一个转动指令。
+ */
+static float ChassisGimbalThetaActual(void)
+{
+    const DrvRSMotorData_s data = DrvRSMotorGetData(&gimbal_yaw_motor);
+
+    if (0 == data.timestamp_us)
+        return 0.0f;
+
+    return Lib_Math_WrapAngleNegPIToPI(-data.position - CHASSIS_GIMBAL_OFFSET);
+}
+
+/* 云台跟随 PID：输入角度误差，输出自转角速度 (rad/s)。
+ *   error = θ_实测 − θ_ref（lib_pid 内部是 setpoint − measure，
+ *           故调用时把 θ 传 setpoint、θ_ref 传 measure，见 ChassisWCommand）。
+ *   - error_normalize_range = 2π：把 ±π 边界折叠成最短角；
+ *   - 死区只作用于 PID 反馈部分；前馈 w 在库外相加，不会被死区吃掉；
+ *   - 输出限幅 ±CHASSIS_FOLLOW_W_LIMIT，防止 PID 自身发散；
+ *   - D 默认 0：θ/θ_ref 做了 ±π 折叠，跨边界测量值会跳 2π（见 def.h）。 */
+static PIDInstance s_gimbal_follow_pid;
+static const PID_Init_Config_s s_gimbal_follow_pid_cfg = {
+    .kp = CHASSIS_FOLLOW_KP,
+    .ki = CHASSIS_FOLLOW_KI,
+    .kd = CHASSIS_FOLLOW_KD,
+    .integral_limit = CHASSIS_FOLLOW_I_LIMIT,
+    .deadband = CHASSIS_FOLLOW_DEADZONE,
+    .error_normalize_range = 2.0f * (float)M_PI,
+    .out_max = CHASSIS_FOLLOW_W_LIMIT,
+    .out_min = -CHASSIS_FOLLOW_W_LIMIT,
+    .config_mask = PID_ENABLE_ERROR_NORMALIZE |
+                   PID_ENABLE_DEADBAND |
+                   PID_ENABLE_INTEGRAL_LIMIT |
+                   PID_ENABLE_OUTPUT_LIMIT,
+};
+static robot_mode s_gimbal_follow_mode_last = robot_mode_stop;
+
+/**
+ * @brief 底盘自转角速度给定 (rad/s)：云台速度前馈 + 本板 yaw 角度 PID
+ *
+ *   e     = wrap(θ_实测 − θ_ref)
+ *   w_out = w_前馈 + PID(e)      （w 与 PID 输出同量纲，直接相加）
+ *
+ *   normal/hole：θ_ref = 0，把实测角拉回 0；合成量统一限幅
+ *   gyro       ：θ_ref 随云台帧斜坡变化，PID 只修残差；前馈是定值自转，
+ *                可能大于跟随限幅，故只限幅 PID 输出，不压前馈
+ *   stop/其他  ：0，并清 PID 状态
+ *
+ * θ_实测 由本板直接读 RS05（ChassisGimbalThetaActual），θ_ref 与 w_前馈来自云台帧。
+ * 模式取 g_gimbal_mode_rx（接收回调写的原始档位），与状态机判据同源：
+ * SAFE 动作会清 g_gimbal2chassis_data 的指令，不能拿它判模式。
+ *
+ * @param dt_s 控制周期 (s)，PID 积分/微分用
+ * @param run  1 = 底盘处于 RUN，允许跟随；0 = 清 PID 状态并输出 0
+ */
+static float ChassisWCommand(float dt_s, uint8_t run)
+{
+    const robot_mode mode = g_gimbal_mode_rx;
+    const uint8_t follow_mode =
+        (uint8_t)((robot_mode_normal == mode) || (robot_mode_hole == mode) || (robot_mode_gyro == mode));
+
+    if ((0u == run) || (0u == follow_mode))
+    {
+        LibPIDReset(&s_gimbal_follow_pid);
+        s_gimbal_follow_mode_last = mode;
+        return 0.0f; // stop / 未运行 / 未知档位
+    }
+
+    // 档位切换（normal ↔ gyro ↔ hole）：清掉上一档的积分与滤波状态
+    if (mode != s_gimbal_follow_mode_last)
+    {
+        LibPIDReset(&s_gimbal_follow_pid);
+        s_gimbal_follow_mode_last = mode;
+    }
+
+    const float theta = ChassisGimbalThetaActual();
+    const float target = Lib_Math_WrapAngleNegPIToPI(g_gimbal2chassis_data.yaw);
+
+    /* lib_pid 的 error = setpoint − measure；本环要 e = θ − θ_ref，
+     * 所以把实测 θ 传 setpoint、目标 θ_ref 传 measure（积分/微分随之一致）。 */
+    const float pid_out = LibPIDCalculate(&s_gimbal_follow_pid, theta, target, 0.0f, dt_s);
+
+    // w 是速度前馈：放在库外相加，PID 死区内也保留前馈
+    float w = g_gimbal2chassis_data.w + pid_out;
+
+    // normal/hole 的合成量整体限幅，防打滑也防标定发散的抖动；
+    // gyro 的前馈是自转指令本身，不能被跟随限幅压掉
+    if (robot_mode_gyro != mode)
+        w = Lib_Math_Clamp(w, -CHASSIS_FOLLOW_W_LIMIT, CHASSIS_FOLLOW_W_LIMIT);
+
+    return w;
 }
 
 /*============================ 底盘 IMU ============================*/
@@ -338,6 +448,9 @@ static void ChassisRudderDisable(void)
 
 void AppChassisInit(void)
 {
+    /* ---- 云台跟随 PID：角度误差 → 自转角速度（参数见 def.h 的 CHASSIS_FOLLOW_*）---- */
+    LibPIDInit(&s_gimbal_follow_pid, &s_gimbal_follow_pid_cfg);
+
     /* ---- 半舵运动学内核：几何尺寸全部来自 robot_def.h ----
      * 内侧按"每组 1 个舵轮 2 行约束"组装，2 组共 4 行 3 未知量；
      * 正解即最小二乘里程计，后续力分配共用同一份几何。 */
@@ -566,6 +679,24 @@ void AppChassisInit(void)
     BSP_ASSERT_APP_CALL(GPIOConfig(&rudder_l_gate_io, &gate_l_cfg));
     BSP_ASSERT_APP_CALL(GPIOConfig(&rudder_r_gate_io, &gate_r_cfg));
 
+    /* ---- 云台 yaw 反馈：共享 CAN1 上的 RS05，本板只读 ----
+     * 与云台侧同一颗电机、同一套量程（灵足上位机：±12.57rad / ±50rad/s / ±5.5Nm）。
+     * 本板不发送任何帧，reload_count = 0 关掉通信看门狗（没有发送就没有本地判据）；
+     * 反馈新鲜度由使用处检查 timestamp_us。 */
+    BSP_ASSERT_APP_CALL(DrvRSMotorRegister(&gimbal_yaw_motor));
+    DrvRSMotorConfig_s gimbal_yaw_cfg = {
+        .can_e = CAN_1,
+        .can_id = 0x01,     // 仅登记，本板不发送
+        .master_id = 0xfd,  // 电机反馈 ID
+        .pos_max = 12.57f,  // RS05 默认量程
+        .vel_range = 50.0f, // RS05 默认量程
+        .t_range = 5.5f,    // RS05 默认量程
+        .reload_count = 0,  // 只读，不挂看门狗
+        .fault_action = DAEMON_FAULT_NONE,
+        .timeout_ms = 1,
+    };
+    BSP_ASSERT_APP_CALL(DrvRSMotorConfig(&gimbal_yaw_motor, &gimbal_yaw_cfg));
+
     /* ---- 云台通信（CAN1 / IDSEQ / EXT）---- */
     // 一个实例双向：底盘在 tx_id 段发、rx_id 段收（idseq 后端支持收发异段）。
     CommMediaCanIdseqConfig_s gimbal_comm_media_cfg = {
@@ -789,6 +920,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
             g_gimbal2chassis_data.vx = 0.0f;
             g_gimbal2chassis_data.vy = 0.0f;
             g_gimbal2chassis_data.w = 0.0f;
+            g_gimbal2chassis_data.yaw = 0.0f;
         }
         break;
     }
@@ -827,8 +959,12 @@ void AppChassisRun(float dt, uint64_t time_stamp)
      * 轮向：用目标舵向构造 J 的驱动行，把 3 个广义力投影到这两个方向上，
      *       只下发驱动行力矩，侧向力丢弃。结果见 g_chassis_output.sel，
      *       下一拍由 RUN 分支下发。 */
+    /* 自转给定：云台帧里的速度前馈 w + 本板 yaw 角度 PID。
+     * 只在 RUN 更新 PID（非 RUN 清状态），合成后只算一次，力控/逆解/遥测共用。 */
+    const float w_cmd = ChassisWCommand(dt_s, (uint8_t)(CHASSIS_STATE_RUN == state));
+
     const ChassisForceLoopInput_s force_loop_in = {
-        .cmd = {g_gimbal2chassis_data.vx, g_gimbal2chassis_data.vy, g_gimbal2chassis_data.w},
+        .cmd = {g_gimbal2chassis_data.vx, g_gimbal2chassis_data.vy, w_cmd},
         .twist_fb = g_chassis_twist_fb,
         .dt = dt_s,
     };
@@ -836,7 +972,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     if (state == CHASSIS_STATE_RUN)
     {
         const ChassisOutputInput_s output_in = {
-            .twist_cmd = {g_gimbal2chassis_data.vx, g_gimbal2chassis_data.vy, g_gimbal2chassis_data.w},
+            .twist_cmd = {g_gimbal2chassis_data.vx, g_gimbal2chassis_data.vy, w_cmd},
             .state = g_chassis_feedback.state,
             .wrench = g_chassis_wrench,
             /* 代价函数的力矩误差用实测轮缘力矩（app 正方向 → 舵轮侧） */
@@ -993,8 +1129,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     {
         s_vofa_accum_ms -= 10.0f;
 
+        const float r2d = 180.0f / M_PI; // 两种布局的 CH37~48 都要用
 #if CHASSIS_VOFA_DEBUG_CHASSIS
-        const float r2d = 180.0f / M_PI;
         /* 目标角内部是连续表达（可能 >180°），遥测统一折到 (−180°,180°] 与实测同系；
          * 遥控判换向时看角度差即可（wrap 差），不要直接减。 */
         VofaSetChannel(1, Lib_Math_WrapAngleNegPIToPI(g_chassis_output.sel.angle_target[LIB_CHASSIS_HALF_RUDDER_L]) * r2d); // 左舵目标 (deg)
@@ -1034,7 +1170,7 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         /* CH18~23：指令 / 反馈速度，直线/自旋分段靠它们。 */
         VofaSetChannel(18, g_gimbal2chassis_data.vx); // 指令 vx (m/s)
         VofaSetChannel(19, g_gimbal2chassis_data.vy); // 指令 vy (m/s)
-        VofaSetChannel(20, g_gimbal2chassis_data.w);  // 指令 w (rad/s)
+        VofaSetChannel(20, w_cmd);                    // 指令 w（前馈 + yaw 跟随，rad/s）
         VofaSetChannel(21, g_chassis_twist_fb.x);     // 反馈 vx (m/s，轮速正解)
         VofaSetChannel(22, g_chassis_twist_fb.y);     // 反馈 vy (m/s，轮速正解)
         VofaSetChannel(23, g_chassis_twist_fb.z);     // 反馈 w (rad/s，IMU)
@@ -1059,6 +1195,21 @@ void AppChassisRun(float dt, uint64_t time_stamp)
         VofaSetChannel(34, g_chassis_power.k2_w_per_nm2);     // k2 (W/(N·m)²)
         VofaSetChannel(35, g_chassis_power.innovation_w);     // RLS 新息 (W)
         VofaSetChannel(36, (float)g_chassis_power.gate_mask); // 门控掩码
+        /* CH37~48：舵向电机控制链（与布局无关，gyro 齿轮噪音排查用）。
+         * 角度用舵轮侧 deg（与 CH1~4 同口径）；速度/电流是电机侧 rad/s、A，
+         * 速度给定为角度环输出 = 速度环输入，电流给定为最终下发值。 */
+        VofaSetChannel(37, Lib_Math_WrapAngleNegPIToPI(g_chassis_output.sel.angle_target[LIB_CHASSIS_HALF_RUDDER_L]) * r2d); // 左舵目标角 (deg)
+        VofaSetChannel(38, g_chassis_feedback.state.steer_angle[LIB_CHASSIS_HALF_RUDDER_L] * r2d);                           // 左舵实际角 (deg)
+        VofaSetChannel(39, rudder_l_ctrl.pid[DRVLIB_MOTOR_STAGE_ANGLE].output);                                               // 左舵速度给定 (rad/s)
+        VofaSetChannel(40, rudder_l_ctrl.data.speed);                                                                         // 左舵实际速度 (rad/s)
+        VofaSetChannel(41, rudder_l_cmd);                                                                                     // 左舵电流给定 (A)
+        VofaSetChannel(42, rudder_l_ctrl.data.current);                                                                       // 左舵实际电流 (A)
+        VofaSetChannel(43, Lib_Math_WrapAngleNegPIToPI(g_chassis_output.sel.angle_target[LIB_CHASSIS_HALF_RUDDER_R]) * r2d); // 右舵目标角 (deg)
+        VofaSetChannel(44, g_chassis_feedback.state.steer_angle[LIB_CHASSIS_HALF_RUDDER_R] * r2d);                           // 右舵实际角 (deg)
+        VofaSetChannel(45, rudder_r_ctrl.pid[DRVLIB_MOTOR_STAGE_ANGLE].output);                                               // 右舵速度给定 (rad/s)
+        VofaSetChannel(46, rudder_r_ctrl.data.speed);                                                                         // 右舵实际速度 (rad/s)
+        VofaSetChannel(47, rudder_r_cmd);                                                                                     // 右舵电流给定 (A)
+        VofaSetChannel(48, rudder_r_ctrl.data.current);                                                                       // 右舵实际电流 (A)
         VofaSend();
     }
 }

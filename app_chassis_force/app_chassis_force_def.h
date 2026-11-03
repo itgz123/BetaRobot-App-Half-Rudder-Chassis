@@ -42,6 +42,45 @@
 #define CHASSIS_OUTPUT_SCHEME 1
 
 /*============================================
+ *              云台跟随（yaw 角度闭环）
+ *============================================*/
+/* 云台每帧发来两个量（见 app.h 的 gimbal2chassis_data_t）：
+ *   yaw —— **目标相对角** θ_ref（θ = ψ_云台 − ψ_底盘，逆时针为正）：
+ *          normal/hole 固定 0；gyro 按 −自转角速度斜坡变化；
+ *   w   —— 云台 yaw 电机速度的指令前馈（normal/hole：云台指令角速度；
+ *          gyro：定值自转角速度）。
+ *
+ * 实测相对角由本板自己算：共享 CAN1 上直接读同一颗 RS05 的反馈，
+ * 扣与云台完全相同的机械偏置（CHASSIS_GIMBAL_OFFSET）：
+ *   θ = wrap(-raw_position - CHASSIS_GIMBAL_OFFSET)
+ * （云台侧 drvlib 配了 feedback_direction = REVERSE，内部关节角是 wrap(-raw)，
+ *   两边必须同源，否则差一个符号/偏置。）
+ *
+ * 跟随律（所有闭环档位统一）用一个 PID 把角度误差转成自转角速度：
+ *   e      = wrap(θ − θ_ref)              （lib_pid 的 error = setpoint − measure，
+ *                                          故调用时把 θ 传 setpoint、θ_ref 传 measure）
+ *   w_out  = w + PID(e)
+ * 其中 w 是云台帧里的**速度前馈**，与 PID 输出同量纲（rad/s），直接相加；
+ * 前馈不经过 PID 的死区/限幅，死区内只保留前馈。
+ * normal/hole 目标为 0，退化成把 θ 拉回 0；gyro 目标斜坡让底盘按指令自转，
+ * PID 只收拾底盘与目标之间的残差（打滑/被挡）。normal/hole 的合成量再限幅；
+ * gyro 的自转前馈本身可能大于跟随限幅，故 gyro 只限幅 PID 输出、不限幅前馈。
+ *
+ * 符号：θ 与底盘 w 都已统一为"逆时针为正"（底盘侧 w>0 已实测为俯视逆时针）
+ *   ⇒ e > 0 时底盘要逆时针追上，PID 输出为正。
+ * 死区：云台静止时编码器噪声 + 传动回差会让 e 在 0 附近抖，死区内 PID 输出 0。
+ * D 项默认 0：θ/θ_ref 都做了 ±π 折叠，跨边界时测量值会跳 2π，开 D 会打尖峰；
+ * 如确需 D，先在 PID 内做连续角或改用 D-on-measure + 滤波。
+ * TODO 实车标定：死区取 1~3°（0.02~0.05 rad），以云台静止时车身不抖为准；
+ *      kp 从 1 左右往上加到跟得上又不抖，再按稳态误差补 ki。 */
+#define CHASSIS_FOLLOW_KP 3.0f
+#define CHASSIS_FOLLOW_KI 0.0f
+#define CHASSIS_FOLLOW_KD 0.0f
+#define CHASSIS_FOLLOW_I_LIMIT 0.0f // 积分项输出限幅 (rad/s)
+#define CHASSIS_FOLLOW_DEADZONE DEG_TO_RAD(2.0f)
+#define CHASSIS_FOLLOW_W_LIMIT 10.0f
+
+/*============================================
  *              超级电容（YQ2027）
  *============================================*/
 /* 只做接入：周期下发使能命令、每拍取反馈存进 g_super_cap_data，

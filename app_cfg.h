@@ -8,7 +8,7 @@
 #define __APP_CFG_H
 
 /* 锁定 BetaRobot 主仓库版本；未定义或版本不匹配时 BetaRobot_version.h 会 #error */
-#define APP_LOCKED_BETAROBOT_VERSION 20261031165435
+#define APP_LOCKED_BETAROBOT_VERSION 20261102133833
 
 #include "bsp_map.h"
 #include "robot_def.h"
@@ -43,11 +43,21 @@
 #define DRVLIB_MOTOR_USED            // 三级级联 PID + 反馈后处理（drv 之上；舵向位置/速度环）
 #define DRV_LKMOTOR_BROADCAST_USED   // LK 电机驱动（drv 纯协议版一拖四广播；驱动 2 个 MF7015，力控）
 #define DRV_AXIS_MIT_LITE_USED       // 单轴 MIT 关节控制
+#define DRV_RSMOTOR_USED             // RS 电机驱动（drv 纯协议版；本板只读云台 yaw RS05 反馈）
 #define LIB_CHASSIS_HALF_RUDDER_USED // 底盘运动学内核（半舵封装：2 组舵轮正/逆解）
 #define LIB_FSM_TABLE_USED           // 表驱动状态机（底盘顶层状态机：校准/故障/失能/运行）
 #define DAEMON_USED                  // Daemon 看门狗
 #define DRV_BUZZER_USED              // 蜂鸣器驱动（PWM 节拍/音调/音量 + 报警与音乐仲裁）
 #define VOFA_USED                    // VOFA+ JustFloat 遥测
+#define LIB_CRC_USED                 // 软件 CRC 计算（Direct/GenTable/TableCalc）
+#define LIB_CRC_TABLES_USED          // 软件 CRC 常用算法 Flash 表（lib_crc_tables.c）
+#define LIB_HAMMING_USED             // 汉明码纠错（标准 / 扩展缩短 SECDED，任意 bit 长度）
+#define DRV_COMM_USED                //
+#define LIB_FORMAT_USED              // 快速格式化（零除法整数转换，bsp_log 依赖）
+#define BSP_LOG_USED                 // 日志输出
+#define GENERATE_DISASSEMBLY         // 生成反汇编文件 .lst
+#define GENERATE_READELF             // 生成 readelf 输出文件
+#define DRV_SUPER_CAP_YQ2027_USED
 /* 用户通道数（覆盖 drv_vofa.h 的默认 25）。
  * 当前用于底盘遥测（app 自写，100Hz）；CSV 第 k 列 = CHk，第 0 列是时间戳。
  *
@@ -74,6 +84,12 @@
  *   CH35   innovation（RLS 原始新息，W）
  *   CH36   gate_mask（bit=1 表示该门控通过，见 app_chassis_power.h）
  *
+ * 舵向电机控制调试（CH37~48，所有布局都发；gyro 齿轮噪音排查用）：
+ *   每侧 6 路，角度 deg、速度 rad/s、电流 A（均为 app 正方向）：
+ *   CH37~42 左舵：目标角 / 实际角 / 速度给定（角度环输出）/ 实际速度 /
+ *                 电流给定 / 实际电流
+ *   CH43~48 右舵：同上
+ *
  * RLS 调参布局（CHASSIS_VOFA_DEBUG_CHASSIS=0）：
  *   CH1    功率限幅生效上限 limit_eff (W)
  *   CH2    限幅前模型功率 P_before (W)   ← 超限判据
@@ -96,37 +112,18 @@
  *   CH14   小力矩锁定标志
  *   CH24~26 期望广义力 fx/fy/mw (N, N, N·m)（力控环输出，分配前）
  *
- * 每帧 (1+36)×4+4 = 152B，100Hz 下 15.2kB/s，921600 baud 约 16.5%，安全。
+ * 每帧 (1+48)×4+4 = 200B，100Hz 下 20kB/s，921600 baud 约 21.7%，安全。
  * ⚠ IMU 自己的 VOFA 帧（标定脚本用）与这里共用通道，已设 vofa_enable=0。 */
-#define VOFA_CHANNELS 36
+#define VOFA_CHANNELS 48
 
 /* VOFA 布局：0 = RLS 调参（默认），1 = 底盘调参（舵角/换向/期望力） */
 #define CHASSIS_VOFA_DEBUG_CHASSIS 0
-#define LIB_CRC_USED         // 软件 CRC 计算（Direct/GenTable/TableCalc）
-#define LIB_CRC_TABLES_USED  // 软件 CRC 常用算法 Flash 表（lib_crc_tables.c）
-#define LIB_HAMMING_USED     // 汉明码纠错（标准 / 扩展缩短 SECDED，任意 bit 长度）
-#define DRV_COMM_USED        //
-#define LIB_FORMAT_USED      // 快速格式化（零除法整数转换，bsp_log 依赖）
-#define BSP_LOG_USED         // 日志输出
-#define GENERATE_DISASSEMBLY // 生成反汇编文件 .lst
-#define GENERATE_READELF     // 生成 readelf 输出文件
-#define DRV_SUPER_CAP_YQ2027_USED
 #define DEVELOPMENT_BOARD DJI_C
 #define HAL_CONFIG_NAME DJI_C
 
 // UART 选择
-#if DEVELOPMENT_BOARD == DM_MC02
-#define VOFA_UART UART_7
-// #define LOG_UART UART_7
-#elif DEVELOPMENT_BOARD == DJI_C // UART_1:4pin,UART_6:3pin
 #define VOFA_UART UART_1
 // #define LOG_UART UART_6
-#elif DEVELOPMENT_BOARD == DJI_A
-// #define VOFA_UART
-// #define LOG_UART
-#else
-#error "error"
-#endif
 
 // 关闭
 // TODO 加热器已从 drv_bmi088 移出，将来是独立 drv_heater（见 drv_bmi088.h 头注释）

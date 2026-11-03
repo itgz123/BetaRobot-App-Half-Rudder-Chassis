@@ -1,6 +1,8 @@
 #ifndef __ROBOT_DEF_H
 #define __ROBOT_DEF_H
 
+#include "lib_math.h"
+
 /*============================ 半舵底盘 机械参数 ============================*/
 /* 舵向光电门机械零点偏置（左/右舵各一个）
  * 光电门跳变沿只是机械安装上的一个固定角度，不等于车体正前方，两者相差一个常量：
@@ -13,6 +15,17 @@
 // 当前位置下，舵轮朝向0的位置，2个轮向给正力矩，向底盘系的x正方向（前）走
 #define RUDDER_ZERO_OFFSET_L_DEG (180.0f)
 #define RUDDER_ZERO_OFFSET_R_DEG (60.0f)
+
+/*============================ 云台相对底盘角度 ============================*/
+/* yaw 电机（RS05）编码器零位与"云台指向 = 底盘前进方向"之间的机械偏置 (rad)，
+ * 逆时针为正。必须与云台侧 app/half_rudder_gimbal/robot_def.h 的
+ * chassis_gimbal_offset 完全一致：两板各自读同一颗 RS05 的反馈（共享 CAN1），
+ * 用同一个偏置才能得到同一个相对角 θ = wrap(-raw_position - offset)。
+ *
+ * 注意反馈方向：云台侧 drvlib 配的是 feedback_direction = REVERSE，
+ * 所以云台内部的关节角是 wrap(-raw)；本板直接用 drv 的协议原值 raw，
+ * 因此这里也要先取负再减偏置。 */
+#define CHASSIS_GIMBAL_OFFSET DEG_TO_RAD(15.0f)
 
 /*============================ 半舵底盘 运动学参数 ============================*/
 /* 坐标系：x+ 向前，y+ 向左，w+ 逆时针（俯视）。
