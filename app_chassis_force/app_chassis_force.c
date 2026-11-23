@@ -21,7 +21,7 @@
 #include "drv_rsmotor.h" // 云台 yaw RS05：本板只读反馈，不发送
 
 #include "drvlib_bmi088_kalman.h"
-#include "drvlib_motor.h"
+#include "lib_motor.h"
 #include "lib_chassis.h" // LibChassisInstance_s / 半舵几何
 #include "lib_chassis_half_rudder.h"
 
@@ -137,9 +137,9 @@ DRV_LKMOTOR_BROADCAST_INSTANCE_DEF(wheel_l_motor);
 DRV_LKMOTOR_BROADCAST_INSTANCE_DEF(wheel_r_motor);
 DRV_LKMOTOR_BROADCAST_GROUP_DEF(wheel_motor_group);
 
-// 舵向控制核：位置/速度两级级联（drvlib_motor 只算控制量，不碰协议）
-DRVLIB_MOTOR_INSTANCE_DEF(rudder_l_ctrl);
-DRVLIB_MOTOR_INSTANCE_DEF(rudder_r_ctrl);
+// 舵向控制核：位置/速度两级级联（lib_motor 只算控制量，不碰协议）
+LIB_MOTOR_INSTANCE_DEF(rudder_l_ctrl);
+LIB_MOTOR_INSTANCE_DEF(rudder_r_ctrl);
 
 // 云台 yaw：RS05，与云台共用一个 CAN1；本板只注册接收，从不 Send
 DRV_RSMOTOR_INSTANCE_DEF(gimbal_yaw_motor);
@@ -334,7 +334,7 @@ static uint8_t GimbalCommIsOnline(void)
  * @note 下降沿由控制任务（2ms）轮询得到，采样滞后最多 2ms；扫描 24rad/s（电机侧）
  *       对应最大零点误差 0.048rad ≈ 0.34°（舵轮），对力控足够，不做补偿。
  */
-static void RudderCalibrateOffset(DrvlibMotorInstance *rudder, float offset_deg)
+static void RudderCalibrateOffset(LibMotorInstance *rudder, float offset_deg)
 {
     const float position_now = (float)rudder->data.position; // 触发瞬间读数（已含方向/偏置/归一化）
     const float target = STEER_WHEEL_DEG_TO_MOTOR_RAD(offset_deg);
@@ -412,8 +412,8 @@ static uint8_t ChassisInputStopped(void *user)
 static void ChassisActionRunEntry(void *user)
 {
     (void)user;
-    rudder_l_ctrl.cfg.loop_type = DRVLIB_MOTOR_LOOP_ANGLE | DRVLIB_MOTOR_LOOP_SPEED;
-    rudder_r_ctrl.cfg.loop_type = DRVLIB_MOTOR_LOOP_ANGLE | DRVLIB_MOTOR_LOOP_SPEED;
+    rudder_l_ctrl.cfg.loop_type = LIB_MOTOR_LOOP_ANGLE | LIB_MOTOR_LOOP_SPEED;
+    rudder_r_ctrl.cfg.loop_type = LIB_MOTOR_LOOP_ANGLE | LIB_MOTOR_LOOP_SPEED;
 }
 
 /* 进入故障（终态）：上报一次。失能 + 给定清零在主循环 FAULT 分支里做。 */
@@ -438,11 +438,11 @@ static void ChassisRudderDisable(void)
 {
     if (rudder_l_ctrl.enable)
     {
-        DrvlibMotorDisable(&rudder_l_ctrl);
+        LibMotorDisable(&rudder_l_ctrl);
     }
     if (rudder_r_ctrl.enable)
     {
-        DrvlibMotorDisable(&rudder_r_ctrl);
+        LibMotorDisable(&rudder_r_ctrl);
     }
 }
 
@@ -581,7 +581,7 @@ void AppChassisInit(void)
     BSP_ASSERT_APP_CALL(ChassisPowerInit(&power_cfg));
 #endif
 
-    /* ---- 舵向控制核（drvlib_motor）：左右舵同参数 ----
+    /* ---- 舵向控制核（lib_motor）：左右舵同参数 ----
      * loop_type   ANGLE|SPEED 两环都建（校准期临时收窄成 SPEED，进 RUN 时恢复）
      * 位置模式    WRAP 360°：窗口 ±π×减速比，跨度 = 舵轮整圈 2π（电机 16π）
      *             换向决策的 φ/φ+180° 两个等价解都在窗口内，可连续绕整圈
@@ -589,23 +589,23 @@ void AppChassisInit(void)
      * 方向        见 CHASSIS_RUDDER_x_DIR（motor/feedback 成对）
      * 低通        速度/电流 20ms（沿用旧整定）
      * Config 会自动给位置/速度环补 TRAPEZOID_INTEGRAL，WRAP 下再给位置环补误差归一化。 */
-    DrvlibMotor_Config_s rudder_ctrl_cfg = {
-        .loop_type = DRVLIB_MOTOR_LOOP_ANGLE | DRVLIB_MOTOR_LOOP_SPEED,
-        .motor_direction = (DrvlibMotorDirection_e)CHASSIS_RUDDER_L_DIR,    // 输出方向
-        .feedback_direction = (DrvlibMotorDirection_e)CHASSIS_RUDDER_L_DIR, // 反馈方向
-        .position_mode = DRVLIB_MOTOR_POS_WRAP,
+    LibMotor_Config_s rudder_ctrl_cfg = {
+        .loop_type = LIB_MOTOR_LOOP_ANGLE | LIB_MOTOR_LOOP_SPEED,
+        .motor_direction = (LibMotorDirection_e)CHASSIS_RUDDER_L_DIR,    // 输出方向
+        .feedback_direction = (LibMotorDirection_e)CHASSIS_RUDDER_L_DIR, // 反馈方向
+        .position_mode = LIB_MOTOR_POS_WRAP,
         .angle_limit_min = CHASSIS_STEER_WRAP_MIN, // 舵轮 −180°（电机侧 −8π）
         .angle_limit_max = CHASSIS_STEER_WRAP_MAX, // 舵轮 +180°（电机侧 +8π）
         .position_span = M_2PI,                    // 单圈 2π，供多圈累加
         .position_offset = 0.0f,                   // 光电门标定时由 RudderCalibrateOffset 改写
-        .lpf_enable = DRVLIB_MOTOR_LPF_ENABLE,
+        .lpf_enable = LIB_MOTOR_LPF_ENABLE,
         .lpf_rc = 0.02f,
-        .angle_feedforward_src = DRVLIB_MOTOR_FF_DISABLE,
-        .speed_feedforward_src = DRVLIB_MOTOR_FF_DISABLE,
-        .current_feedforward_src = DRVLIB_MOTOR_FF_DISABLE,
+        .angle_feedforward_src = LIB_MOTOR_FF_DISABLE,
+        .speed_feedforward_src = LIB_MOTOR_FF_DISABLE,
+        .current_feedforward_src = LIB_MOTOR_FF_DISABLE,
         .pid =
             {
-                [DRVLIB_MOTOR_STAGE_SPEED] =
+                [LIB_MOTOR_STAGE_SPEED] =
                     {
                         .kp = CHASSIS_RUDDER_PID_SPEED_KP,
                         .ki = CHASSIS_RUDDER_PID_SPEED_KI,
@@ -626,7 +626,7 @@ void AppChassisInit(void)
                                        PID_ENABLE_DERIVATIVE_FILTER,     // 微分滤波
                     },
                 // 位置环：只上 P+D（无积分），误差归一化（WRAP 下由 Config 自动开）
-                [DRVLIB_MOTOR_STAGE_ANGLE] =
+                [LIB_MOTOR_STAGE_ANGLE] =
                     {
                         .kp = CHASSIS_RUDDER_PID_ANGLE_KP,
                         .ki = CHASSIS_RUDDER_PID_ANGLE_KI,
@@ -640,7 +640,7 @@ void AppChassisInit(void)
                         .error_normalize_range = CHASSIS_RUDDER_PID_ANGLE_ERR_NORM_RANGE,
                         .out_max = CHASSIS_RUDDER_PID_ANGLE_OUT_MAX,
                         .out_min = CHASSIS_RUDDER_PID_ANGLE_OUT_MIN,
-                        /* 微分先行的测量值：drvlib_motor 在 WRAP 下用连续位置，
+                        /* 微分先行的测量值：lib_motor 在 WRAP 下用连续位置，
                          * 跨 ±180° 不会因整周期跳变打出 D 冲击；再加一阶滤波压编码器噪声。
                          * 用 D-on-measure 而不是 D-on-error：换向决策会让目标角阶跃
                          * ±180°，D-on-error 会对这个阶跃打一拳。 */
@@ -654,10 +654,10 @@ void AppChassisInit(void)
         .vofa_enable = 0, // VOFA 通道由 app 统一写
     };
     // 左右舵方向一致（本次实测两舵反馈同号）
-    BSP_ASSERT_APP_CALL(DrvlibMotorRegister(&rudder_l_ctrl));
-    BSP_ASSERT_APP_CALL(DrvlibMotorRegister(&rudder_r_ctrl));
-    BSP_ASSERT_APP_CALL(DrvlibMotorConfig(&rudder_l_ctrl, &rudder_ctrl_cfg));
-    BSP_ASSERT_APP_CALL(DrvlibMotorConfig(&rudder_r_ctrl, &rudder_ctrl_cfg));
+    BSP_ASSERT_APP_CALL(LibMotorRegister(&rudder_l_ctrl));
+    BSP_ASSERT_APP_CALL(LibMotorRegister(&rudder_r_ctrl));
+    BSP_ASSERT_APP_CALL(LibMotorConfig(&rudder_l_ctrl, &rudder_ctrl_cfg));
+    BSP_ASSERT_APP_CALL(LibMotorConfig(&rudder_r_ctrl, &rudder_ctrl_cfg));
 
     /* ---- 光电门（控制任务轮询：回调 NULL，不占 EXTI 分发） ---- */
     /* 先把 PI6/PI7 从 TIM8 AF 输出切成输入，否则读到的是被拉低的固定电平 */
@@ -710,7 +710,7 @@ void AppChassisInit(void)
     CommConfig_s gimbal_comm_cfg = {
         .media_cfg = &gimbal_comm_media_cfg,
         .on_frame = GimbalRecvOnFrame,
-        .daemon_fault = DAEMON_FAULT_BUZZER_MINOR,
+        .daemon_fault = DAEMON_FAULT_NONE,
         .daemon_reload = 10, /* 对端每 2ms 发一帧，超 10ms 判离线 */
     };
     BSP_ASSERT_APP_CALL(CommRegister(&gimbal_comm));
@@ -810,13 +810,13 @@ void AppChassisRun(float dt, uint64_t time_stamp)
      *       驱动轮不走 drvlib，由 feedback 模块按 CHASSIS_WHEEL_x_DIR 换算到 app 正方向。 */
     const DrvDJIMotorBroadcastData_s rudder_l_data = DrvDJIMotorBroadcastGetData(&rudder_l_motor);
     const DrvDJIMotorBroadcastData_s rudder_r_data = DrvDJIMotorBroadcastGetData(&rudder_r_motor);
-    const DrvlibMotorFeedback_s rudder_l_fb = {
+    const LibMotorFeedback_s rudder_l_fb = {
         .position = rudder_l_data.position,
         .speed = rudder_l_data.speed,
         .current = rudder_l_data.current,
         .timestamp_us = rudder_l_data.timestamp_us,
     };
-    const DrvlibMotorFeedback_s rudder_r_fb = {
+    const LibMotorFeedback_s rudder_r_fb = {
         .position = rudder_r_data.position,
         .speed = rudder_r_data.speed,
         .current = rudder_r_data.current,
@@ -866,10 +866,10 @@ void AppChassisRun(float dt, uint64_t time_stamp)
     {
     case CHASSIS_STATE_CAL:
         // 扫描：舵向用纯速度环（位置环留到运行态），两舵轮以恒定速度转着找光电门
-        rudder_l_ctrl.cfg.loop_type = DRVLIB_MOTOR_LOOP_SPEED;
-        rudder_r_ctrl.cfg.loop_type = DRVLIB_MOTOR_LOOP_SPEED;
-        DrvlibMotorEnable(&rudder_l_ctrl);
-        DrvlibMotorEnable(&rudder_r_ctrl);
+        rudder_l_ctrl.cfg.loop_type = LIB_MOTOR_LOOP_SPEED;
+        rudder_r_ctrl.cfg.loop_type = LIB_MOTOR_LOOP_SPEED;
+        LibMotorEnable(&rudder_l_ctrl);
+        LibMotorEnable(&rudder_r_ctrl);
         rudder_l_ref = CHASSIS_STEER_ZERO_SCAN_SPEED;
         rudder_r_ref = CHASSIS_STEER_ZERO_SCAN_SPEED;
         break;
@@ -881,10 +881,10 @@ void AppChassisRun(float dt, uint64_t time_stamp)
          * ⚠ 首次进入 RUN 时决策还是 0 初始化（angle_target=0 是电机侧 0 rad，
          *   不是标定零点），不能直接下发；valid==0 时保持当前舵角、轮向 0 力矩，
          *   本拍后半段算出的决策从下一拍开始生效。 */
-        rudder_l_ctrl.cfg.loop_type = DRVLIB_MOTOR_LOOP_ANGLE | DRVLIB_MOTOR_LOOP_SPEED;
-        rudder_r_ctrl.cfg.loop_type = DRVLIB_MOTOR_LOOP_ANGLE | DRVLIB_MOTOR_LOOP_SPEED;
-        DrvlibMotorEnable(&rudder_l_ctrl);
-        DrvlibMotorEnable(&rudder_r_ctrl);
+        rudder_l_ctrl.cfg.loop_type = LIB_MOTOR_LOOP_ANGLE | LIB_MOTOR_LOOP_SPEED;
+        rudder_r_ctrl.cfg.loop_type = LIB_MOTOR_LOOP_ANGLE | LIB_MOTOR_LOOP_SPEED;
+        LibMotorEnable(&rudder_l_ctrl);
+        LibMotorEnable(&rudder_r_ctrl);
 
         if (g_chassis_output.sel.valid != 0u)
         {
@@ -930,8 +930,8 @@ void AppChassisRun(float dt, uint64_t time_stamp)
 
     /* ⚠ 无论什么状态都调 SetRef：失能时输出恒 0，但反馈（多圈累加/偏置/低通）照常处理；
      *   这样"失能时手动转舵向电机 → 再使能"位置仍然连续。 */
-    const float rudder_l_cmd = DrvlibMotorSetRef(&rudder_l_ctrl, rudder_l_ref, &rudder_l_fb, dt_s);
-    const float rudder_r_cmd = DrvlibMotorSetRef(&rudder_r_ctrl, rudder_r_ref, &rudder_r_fb, dt_s);
+    const float rudder_l_cmd = LibMotorSetRef(&rudder_l_ctrl, rudder_l_ref, &rudder_l_fb, dt_s);
+    const float rudder_r_cmd = LibMotorSetRef(&rudder_r_ctrl, rudder_r_ref, &rudder_r_fb, dt_s);
 
     // 校准判据：用上面 SetRef 刚刷新的 data.position
     if (state == CHASSIS_STATE_CAL)
@@ -1200,13 +1200,13 @@ void AppChassisRun(float dt, uint64_t time_stamp)
          * 速度给定为角度环输出 = 速度环输入，电流给定为最终下发值。 */
         VofaSetChannel(37, Lib_Math_WrapAngleNegPIToPI(g_chassis_output.sel.angle_target[LIB_CHASSIS_HALF_RUDDER_L]) * r2d); // 左舵目标角 (deg)
         VofaSetChannel(38, g_chassis_feedback.state.steer_angle[LIB_CHASSIS_HALF_RUDDER_L] * r2d);                           // 左舵实际角 (deg)
-        VofaSetChannel(39, rudder_l_ctrl.pid[DRVLIB_MOTOR_STAGE_ANGLE].output);                                               // 左舵速度给定 (rad/s)
+        VofaSetChannel(39, rudder_l_ctrl.pid[LIB_MOTOR_STAGE_ANGLE].output);                                               // 左舵速度给定 (rad/s)
         VofaSetChannel(40, rudder_l_ctrl.data.speed);                                                                         // 左舵实际速度 (rad/s)
         VofaSetChannel(41, rudder_l_cmd);                                                                                     // 左舵电流给定 (A)
         VofaSetChannel(42, rudder_l_ctrl.data.current);                                                                       // 左舵实际电流 (A)
         VofaSetChannel(43, Lib_Math_WrapAngleNegPIToPI(g_chassis_output.sel.angle_target[LIB_CHASSIS_HALF_RUDDER_R]) * r2d); // 右舵目标角 (deg)
         VofaSetChannel(44, g_chassis_feedback.state.steer_angle[LIB_CHASSIS_HALF_RUDDER_R] * r2d);                           // 右舵实际角 (deg)
-        VofaSetChannel(45, rudder_r_ctrl.pid[DRVLIB_MOTOR_STAGE_ANGLE].output);                                               // 右舵速度给定 (rad/s)
+        VofaSetChannel(45, rudder_r_ctrl.pid[LIB_MOTOR_STAGE_ANGLE].output);                                               // 右舵速度给定 (rad/s)
         VofaSetChannel(46, rudder_r_ctrl.data.speed);                                                                         // 右舵实际速度 (rad/s)
         VofaSetChannel(47, rudder_r_cmd);                                                                                     // 右舵电流给定 (A)
         VofaSetChannel(48, rudder_r_ctrl.data.current);                                                                       // 右舵实际电流 (A)

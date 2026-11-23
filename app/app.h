@@ -33,6 +33,11 @@ typedef enum : uint8_t
     robot_mode_normal = 1,
     robot_mode_gyro = 2,
     robot_mode_hole = 3,
+    /* 自由驱动（云台 ch8 第三段）：底盘照常 RUN，但不跟随云台 ——
+     * ChassisWCommand 的 follow_mode 不含本值 ⇒ 只执行云台帧里的 w（cmd 下发 0），
+     * vx/vy 由 cmd 按车身系直通给出，不做 θ 旋转。
+     * 对端定义必须一致：app/half_rudder_gimbal/app/app.h */
+    robot_mode_free = 4,
 } robot_mode; // 状态机 参考`app/half_rudder_gimbal/README.md`
 // 方向定义，vx>0:前;xy>0:左;w>0:俯视逆时针
 typedef struct

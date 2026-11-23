@@ -4,24 +4,73 @@
     "type": "split",
     "children": [
       {
-        "id": "3e072ba9c82f3347",
+        "id": "b8a410aed1ddf908",
         "type": "tabs",
         "children": [
           {
-            "id": "1f25ec37d87c5e80",
+            "id": "de954089879e7452",
             "type": "leaf",
             "state": {
               "type": "markdown",
               "state": {
-                "file": "方案/rls功率控制.md",
+                "file": "方案/闭环.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "rls功率控制"
+              "title": "闭环"
+            }
+          },
+          {
+            "id": "8593a78a64f56dcd",
+            "type": "leaf",
+            "state": {
+              "type": "canvas",
+              "state": {
+                "file": "新架构/分层架构.canvas",
+                "viewState": {
+                  "x": -104,
+                  "y": -180,
+                  "zoom": -0.23184222799113624
+                }
+              },
+              "icon": "lucide-layout-dashboard",
+              "title": "分层架构"
+            }
+          },
+          {
+            "id": "29ac7b0a5a0e76bc",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "新架构/状态估计.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "状态估计"
+            }
+          },
+          {
+            "id": "2b1f9db0df643dc3",
+            "type": "leaf",
+            "state": {
+              "type": "canvas",
+              "state": {
+                "file": "方案/思路.canvas",
+                "viewState": {
+                  "x": -1580,
+                  "y": -880.5,
+                  "zoom": -0.07114545738506349
+                }
+              },
+              "icon": "lucide-layout-dashboard",
+              "title": "思路"
             }
           }
-        ]
+        ],
+        "currentTab": 3
       }
     ],
     "direction": "vertical"
@@ -188,30 +237,37 @@
       "bases:新建数据库": false
     }
   },
-  "active": "1f25ec37d87c5e80",
+  "active": "2b1f9db0df643dc3",
   "lastOpenFiles": [
+    "新架构/分层架构.canvas",
+    "新架构/舵向路径算法.md",
+    "新架构/wbc整车规划.md",
+    "方案/闭环.md",
+    "方案/思路.canvas",
+    "新架构/状态估计.md",
+    "其他.md",
+    "方案/输出.md",
+    "check_list.md",
+    "新架构/反馈.md",
+    "新架构/命令.md",
+    "新架构/反馈预处理.md",
+    "方案/rls摩擦辨识.md",
+    "新架构",
+    "方案/重构计划.md.tmp.22103.ecba98033b42",
+    "方案/重构计划.md.tmp.22103.185b5e1f35a3",
+    "方案/重构计划.md.tmp.22103.682e4e734d9d",
+    "方案/输出.md.tmp.22103.e5c632376590",
+    "方案/输出.md.tmp.22103.9c437a08637d",
+    "方案/打滑观测.md.tmp.22103.99740ab4a017",
+    "方案/闭环.md.tmp.22103.708d27e698c9",
+    "方案/rls功率控制.md",
     "方案/rls辨识.md.tmp.18785.45f26a9dc277",
     "方案/rls辨识.md.tmp.18785.e2f02857dd2a",
     "方案/rls辨识.md",
-    "方案/思路.canvas",
     "方案/反馈.md",
-    "方案/闭环.md",
-    "方案/rls功率控制.md",
     "方案/反馈处理.md",
-    "方案/输出.md",
     "底盘属性.md",
     "方案/命令.md",
-    "其他.md",
-    "check_list.md",
-    "方案/rls辨识.md.tmp.18785.05a8a898b668",
-    "方案/rls辨识.md.tmp.18785.676e6bbfe64d",
-    "方案/rls辨识.md.tmp.18785.8f14ee7b0407",
-    "方案/rls辨识.md.tmp.18785.d956261191ac",
-    "方案/rls辨识.md.tmp.18785.e9c5684889e8",
-    "方案/rls辨识.md.tmp.18785.825fb185b453",
-    "方案/rls辨识.md.tmp.18785.15bfde51fd97",
-    "方案/rls辨识.md.tmp.18785.761890c5391f",
-    "方案/rls辨识.md.tmp.18785.6505709cdebb",
     "简化方案/简化方案.canvas",
     "简化方案/rls功率控制.md",
     "简化方案/命令.md",
@@ -221,13 +277,6 @@
     "简化方案/反馈.md",
     "简化方案/舵向转向方案.md",
     "简化方案/闭环.md",
-    "未命名 1.md",
-    "简化方案优化/简化方案.canvas",
-    "简化方案优化/垃圾转向方案.md",
-    "简化方案优化/广义力分解.md",
-    "简化方案优化/反馈.md",
-    "简化方案优化/舵向转向方案.md",
-    "简化方案优化/闭环.md",
-    "舵轮策略.md"
+    "简化方案优化/简化方案.canvas"
   ]
 }

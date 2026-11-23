@@ -1,0 +1,33 @@
+{
+	"nodes":[
+		{"id":"b2d5281724c2c24b","type":"text","text":"##### 反馈\n1. imu\n\t1. 3轴陀螺仪\n\t2. 3轴加速度计\n2. 4个电机\n\t1. 轮速\n\t2. 舵角\n\t3. 电机电流","x":-965,"y":-750,"width":206,"height":270},
+		{"id":"c87c238e16ff542e","type":"text","text":"##### 命令\n1. vx\n2. vy\n3. w","x":415,"y":-750,"width":250,"height":270},
+		{"id":"7d28ffe60aea2a6a","type":"file","file":"新架构/状态估计.md","x":-420,"y":-750,"width":815,"height":270,"color":"4"},
+		{"id":"780f8b271bbee4d3","type":"text","text":"##### 反馈预处理\n1. 转换imu坐标系\n2. 电机数据低通滤波\n3. 时间对齐\n4. 方向","x":-692,"y":-750,"width":212,"height":270},
+		{"id":"e948dfe86b91bf86","type":"text","text":"##### 运动学逆解\n","x":496,"y":-248,"width":260,"height":60},
+		{"id":"a4f701195036bc0f","type":"text","text":"### 注意：\n\napp/half_rudder_chassis/app_chassis_force/app_chassis_force.c\ninclude\n_DEF()\nstatic 变量\ninit\nrun\n其他c文件不持有任何变量，全部纯函数","x":-1021,"y":73,"width":398,"height":340,"color":"1"},
+		{"id":"930d517191a3e80b","type":"text","text":"rls功率","x":-965,"y":-400,"width":472,"height":182,"color":"4"},
+		{"id":"bfcd01e7ac9ff400","type":"file","file":"新架构/wbc整车规划.md","x":-420,"y":-397,"width":815,"height":640,"color":"4"},
+		{"id":"b51038981aaa6b38","type":"file","file":"新架构/舵向路径算法.md","x":496,"y":140,"width":260,"height":86,"color":"4"},
+		{"id":"595bd5c7207f9858","type":"text","text":"输出","x":-137,"y":310,"width":250,"height":60},
+		{"id":"10181f325e26f320","type":"text","text":"##### 舵向pid","x":496,"y":310,"width":260,"height":60},
+		{"id":"37c3061752618b5b","x":-586,"y":259,"width":296,"height":111,"type":"text","text":"1. 舵向光电门校准\n2. 状态机\n"},
+		{"id":"6c2d63756115d07f","type":"text","text":"rls摩擦\n\n广义动量法","x":-965,"y":-164,"width":472,"height":175,"color":"4"}
+	],
+	"edges":[
+		{"id":"56e77cd725df9890","fromNode":"7d28ffe60aea2a6a","fromSide":"bottom","toNode":"bfcd01e7ac9ff400","toSide":"top"},
+		{"id":"866fb18016f21adf","fromNode":"930d517191a3e80b","fromSide":"right","toNode":"bfcd01e7ac9ff400","toSide":"left"},
+		{"id":"d10886471e71b009","fromNode":"7d28ffe60aea2a6a","fromSide":"bottom","toNode":"930d517191a3e80b","toSide":"top"},
+		{"id":"d1885afa92ad14ba","fromNode":"b51038981aaa6b38","fromSide":"bottom","toNode":"10181f325e26f320","toSide":"top","label":"舵角路径"},
+		{"id":"57dad9c7f417cf9b","fromNode":"b2d5281724c2c24b","fromSide":"bottom","toNode":"930d517191a3e80b","toSide":"top"},
+		{"id":"426f6b4b31bcfa4b","fromNode":"6c2d63756115d07f","fromSide":"right","toNode":"bfcd01e7ac9ff400","toSide":"left"},
+		{"id":"ba3bf1d3e18715c9","fromNode":"c87c238e16ff542e","fromSide":"bottom","toNode":"bfcd01e7ac9ff400","toSide":"top"},
+		{"id":"c1153f81ab3887da","fromNode":"c87c238e16ff542e","fromSide":"bottom","toNode":"e948dfe86b91bf86","toSide":"top","label":"vx,vy,w"},
+		{"id":"92bf57c9c41e912f","fromNode":"e948dfe86b91bf86","fromSide":"bottom","toNode":"b51038981aaa6b38","toSide":"top","label":"2个目标舵角"},
+		{"id":"02f6055bcaeec760","fromNode":"10181f325e26f320","fromSide":"left","toNode":"595bd5c7207f9858","toSide":"right","label":"2个舵向电机电流"},
+		{"id":"c2576800dff7381b","fromNode":"bfcd01e7ac9ff400","fromSide":"bottom","toNode":"595bd5c7207f9858","toSide":"top","label":"2个轮向电机电流"},
+		{"id":"e8ad78e43a1f5f1f","fromNode":"b2d5281724c2c24b","fromSide":"right","toNode":"780f8b271bbee4d3","toSide":"left"},
+		{"id":"1594d3a523f32e7b","fromNode":"780f8b271bbee4d3","fromSide":"right","toNode":"7d28ffe60aea2a6a","toSide":"left"},
+		{"id":"f2affd1d94fb930f","fromNode":"e948dfe86b91bf86","fromSide":"bottom","toNode":"bfcd01e7ac9ff400","toSide":"right","label":"2个目标舵角"}
+	]
+}

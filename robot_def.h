@@ -37,7 +37,7 @@
 #define CHASSIS_DRIVE_REDUCTION (1.0f)  // 驱动电机减速比（MF7015 直驱 = 1）
 
 // 舵向传动：电机转 CHASSIS_STEER_GEAR_RATIO 圈 = 舵轮 1 圈。
-// 位置反馈在 drvlib_motor 里是"电机侧 rad"，换到舵轮侧时乘 INV。
+// 位置反馈在 lib_motor 里是"电机侧 rad"，换到舵轮侧时乘 INV。
 #define CHASSIS_STEER_GEAR_RATIO (8.0f)
 #define CHASSIS_STEER_GEAR_RATIO_INV (0.125f)
 

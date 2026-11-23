@@ -179,7 +179,7 @@
 #define CHASSIS_STEER_WRAP_MIN (-M_PI * CHASSIS_STEER_GEAR_RATIO)
 #define CHASSIS_STEER_WRAP_MAX (M_PI * CHASSIS_STEER_GEAR_RATIO)
 
-/* 舵轮侧角度（°）→ 电机侧 rad：位置反馈在 drvlib_motor 里是"电机侧 rad"，
+/* 舵轮侧角度（°）→ 电机侧 rad：位置反馈在 lib_motor 里是"电机侧 rad"，
  * 机械偏置按舵轮角度标定，换算到电机侧要乘减速比。 */
 #define STEER_WHEEL_DEG_TO_MOTOR_RAD(deg) ((deg) * (M_PI / 180.0f) * CHASSIS_STEER_GEAR_RATIO)
 
@@ -361,7 +361,7 @@ typedef struct
 } AppChassisImu_s;
 
 /* 驱动轮反馈（已按 CHASSIS_WHEEL_x_DIR 换算到 app 正方向）。
- * 力控本身不需要 drvlib_motor：轮向只做"力矩符号 + 反馈符号"，没有速度闭环。 */
+ * 力控本身不需要 lib_motor：轮向只做"力矩符号 + 反馈符号"，没有速度闭环。 */
 typedef enum : uint8_t
 {
     APP_WHEEL_L = 0,
