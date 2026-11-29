@@ -2,6 +2,7 @@
 #define __ROBOT_DEF_H
 
 #include "lib_math.h"
+#include "robot_calib.h" // 本 app 的 yaw 机械零位标定（与云台 app 的同名文件保持一致）
 
 /*============================ 半舵底盘 机械参数 ============================*/
 /* 舵向光电门机械零点偏置（左/右舵各一个）
@@ -18,14 +19,12 @@
 
 /*============================ 云台相对底盘角度 ============================*/
 /* yaw 电机（RS05）编码器零位与"云台指向 = 底盘前进方向"之间的机械偏置 (rad)，
- * 逆时针为正。必须与云台侧 app/half_rudder_gimbal/robot_def.h 的
- * chassis_gimbal_offset 完全一致：两板各自读同一颗 RS05 的反馈（共享 CAN1），
- * 用同一个偏置才能得到同一个相对角 θ = wrap(-raw_position - offset)。
- *
- * 注意反馈方向：云台侧 drvlib 配的是 feedback_direction = REVERSE，
- * 所以云台内部的关节角是 wrap(-raw)；本板直接用 drv 的协议原值 raw，
- * 因此这里也要先取负再减偏置。 */
-#define CHASSIS_GIMBAL_OFFSET DEG_TO_RAD(15.0f)
+ * 逆时针为正。两板各自读同一颗 RS05 的反馈（共享 CAN1），必须用同一个偏置：
+ *   θ = wrap(-raw_position - CHASSIS_GIMBAL_OFFSET)
+ * 两个 app 是独立仓库，主仓库不追踪公共头文件，所以数值在各自 app 的
+ * robot_calib.h 里各存一份（与云台的 chassis_gimbal_offset 同源，两份必须一致），
+ * 不会再出现两边 15°/30° 不一致的错位。 */
+#define CHASSIS_GIMBAL_OFFSET (ROBOT_CHASSIS_GIMBAL_OFFSET)
 
 /*============================ 半舵底盘 运动学参数 ============================*/
 /* 坐标系：x+ 向前，y+ 向左，w+ 逆时针（俯视）。
